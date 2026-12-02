@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Cấu hình Beacon Gateway</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f4f5f7;--acc:#0a7cff;--bd:#d0d4da;--bad:#c62828}
+@media(prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#eceef1;--mut:#9aa0a8;--card:#1f2228;--bd:#343842;--bad:#ef6c6c}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:480px;margin:auto}
+h1{font-size:1.3rem;margin:0 0 12px}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mut);margin:10px 0 4px}
+input{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg);font-size:1rem}
+button{width:100%;padding:12px;margin-top:10px;border:0;border-radius:8px;background:var(--acc);color:#fff;font-size:1rem}
+button.sec{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+#st{font-size:.9rem;color:var(--mut);min-height:1.2em}
+</style>
+</head>
+<body>
+<main>
+<h1>Cấu hình Beacon Gateway</h1>
+<div class="card">
+  <button id="conn">Kết nối thiết bị (BLE)</button>
+  <p id="st">Chưa kết nối. Thiết bị phải đang ở chế độ cấu hình.</p>
+</div>
+<div class="card" id="form" hidden>
+  <label>Tên Wi-Fi</label><input id="ssid" autocomplete="off">
+  <label>Mật khẩu Wi-Fi</label><input id="pass" type="password" autocomplete="off">
+  <label>URL server</label><input id="url" value="https://eu.thingsboard.cloud/api/v1/" autocomplete="off">
+  <label>Access Token</label><input id="token" autocomplete="off">
+  <button id="save">Lưu và khởi động lại thiết bị</button>
+  <button id="clear" class="sec">Xóa cấu hình đã lưu</button>
+</div>
+</main>
+<script>
+// Must match the firmware GATT layout: 9b2e000N-... N=1 service, 2 ssid, 3 pass, 4 url, 5 token, 6 command, 7 status
+const U = n => '9b2e000' + n + '-7a4d-4c0e-9d3b-5f6a1c2d3e40';
+const $ = id => document.getElementById(id);
+const say = t => { $('st').textContent = t; };
+const ch = {};
+const send = (c, text) => c.writeValue(new TextEncoder().encode(text));
+
+if (!navigator.bluetooth) say('Trình duyệt này không hỗ trợ Web Bluetooth. Dùng Chrome trên Android hoặc máy tính.');
+
+$('conn').onclick = async () => {
+  try {
+    const dev = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'BeaconGW' }],
+      optionalServices: [U(1)]
+    });
+    const srv = await (await dev.gatt.connect()).getPrimaryService(U(1));
+    const map = { ssid: 2, pass: 3, url: 4, token: 5, cmd: 6, status: 7 };
+    for (const k in map) ch[k] = await srv.getCharacteristic(U(map[k]));
+    await ch.status.startNotifications();
+    ch.status.addEventListener('characteristicvaluechanged',
+      e => say(new TextDecoder().decode(e.target.value)));
+    $('form').hidden = false;
+    say('Đã kết nối: ' + dev.name);
+  } catch (e) { say('Lỗi: ' + e.message); }
+};
+
+$('save').onclick = async () => {
+  try {
+    await send(ch.ssid, $('ssid').value);
+    await send(ch.pass, $('pass').value);
+    await send(ch.url, $('url').value);
+    await send(ch.token, $('token').value);
+    await ch.cmd.writeValue(Uint8Array.of(1));   // 1 = save and restart
+    say('Đã gửi. Thiết bị sẽ khởi động lại và kết nối Wi-Fi mới.');
+  } catch (e) { say('Lỗi: ' + e.message); }
+};
+
+$('clear').onclick = async () => {
+  try {
+    await ch.cmd.writeValue(Uint8Array.of(2));   // 2 = erase saved config
+    say('Đã yêu cầu xóa cấu hình.');
+  } catch (e) { say('Lỗi: ' + e.message); }
+};
+</script>
+</body>
+</html>
